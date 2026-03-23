@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useMemos } from "@/hooks/useMemoQueries";
 import { Routes } from "@/router";
-import { combineFilters } from "@/utils/filter";
+import { combineFilters, MEMO_TYPE_FILTERS } from "@/utils/filter";
 import { useTranslate } from "@/utils/i18n";
 
 const DailyLogHomeEntry = () => {
@@ -13,7 +13,7 @@ const DailyLogHomeEntry = () => {
   const todayFilter = useMemo(() => {
     const start = dayjs().startOf("day").unix();
     const end = dayjs().add(1, "day").startOf("day").unix();
-    return combineFilters(`memo_type == "DAILY_LOG"`, `created_ts >= ${start} && created_ts < ${end}`);
+    return combineFilters(MEMO_TYPE_FILTERS.DAILY_LOG_ONLY, `created_ts >= ${start} && created_ts < ${end}`);
   }, []);
 
   const { data } = useMemos({ filter: todayFilter, pageSize: 100, orderBy: "create_time desc" });

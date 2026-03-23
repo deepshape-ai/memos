@@ -9,8 +9,8 @@ import (
 	"github.com/lithammer/shortuuid/v4"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
-	"github.com/pkg/errors"
 
+	"github.com/usememos/memos/internal/dailylog"
 	storepb "github.com/usememos/memos/proto/gen/store"
 	"github.com/usememos/memos/store"
 )
@@ -34,7 +34,7 @@ func storeMemoToDailyLogJSON(m *store.Memo, callerID int32) dailyLogJSON {
 		Creator:       fmt.Sprintf("users/%d", m.CreatorID),
 		Content:       m.Content,
 		Date:          time.Unix(m.CreatedTs, 0).UTC().Format("2006-01-02"),
-		Editable:      m.CreatorID == callerID && isDailyLogToday(m),
+		Editable:      m.CreatorID == callerID && dailylog.IsToday(m.CreatedTs),
 		CreateTime:    m.CreatedTs,
 		UpdateTime:    m.UpdatedTs,
 		CreateTimeISO: time.Unix(m.CreatedTs, 0).UTC().Format(time.RFC3339),
@@ -42,52 +42,8 @@ func storeMemoToDailyLogJSON(m *store.Memo, callerID int32) dailyLogJSON {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Daily-log content helpers (duplicated from api/v1 to avoid cross-package
-// dependency; these are pure functions with no external state).
-// ---------------------------------------------------------------------------
-
-func normalizeDailyLogContent(content string) string {
-	content = strings.ReplaceAll(content, "\r\n", "\n")
-	content = strings.ReplaceAll(content, "\r", "\n")
-	return strings.TrimSpace(content)
-}
-
-func validateDailyLogContent(content string) error {
-	normalized := normalizeDailyLogContent(content)
-	for index, line := range strings.Split(normalized, "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
-			return errors.Errorf("daily log line %d must be flat", index+1)
-		}
-		if strings.HasPrefix(strings.TrimSpace(line), "====") {
-			return errors.Errorf("daily log line %d must not contain day separators", index+1)
-		}
-		if len(line) > 0 && strings.ContainsRune("*+-?", rune(line[0])) && !strings.HasPrefix(line, fmt.Sprintf("%c ", line[0])) {
-			return errors.Errorf("daily log line %d has an invalid prefix", index+1)
-		}
-	}
-	return nil
-}
-
-// isDailyLogToday checks whether a stored daily log was created within the
-// last 36 hours (same window as the REST API).
-func isDailyLogToday(memo *store.Memo) bool {
-	created := time.Unix(memo.CreatedTs, 0)
-	return time.Since(created) < 36*time.Hour
-}
-
 func dailyLogFilter(startTs, endTs *int64) string {
-	parts := []string{`memo_type == "DAILY_LOG"`}
-	if startTs != nil {
-		parts = append(parts, fmt.Sprintf("created_ts >= %d", *startTs))
-	}
-	if endTs != nil {
-		parts = append(parts, fmt.Sprintf("created_ts < %d", *endTs))
-	}
-	return strings.Join(parts, " && ")
+	return dailylog.BuildDateFilter(startTs, endTs)
 }
 
 // parseDayStart parses dateStr as YYYY-MM-DD and returns the start-of-day.
@@ -122,7 +78,7 @@ func parseLocation(tz string) (*time.Location, error) {
 			return time.FixedZone(tz, offset), nil
 		}
 	}
-	return nil, errors.Errorf("invalid timezone %q: use IANA name (e.g. Asia/Shanghai) or offset (e.g. +08:00)", tz)
+	return nil, fmt.Errorf("invalid timezone %q: use IANA name (e.g. Asia/Shanghai) or offset (e.g. +08:00)", tz)
 }
 
 // findDailyLogForDate finds the user's daily log for the given day.
@@ -218,12 +174,12 @@ func (s *MCPService) handleSaveDailyLog(ctx context.Context, req mcp.CallToolReq
 		return mcp.NewToolResultError("invalid date or timezone. Use YYYY-MM-DD and optionally a timezone like Asia/Shanghai or +08:00."), nil //nolint:nilerr // MCP tool error
 	}
 
-	content := normalizeDailyLogContent(req.GetString("content", ""))
+	content := dailylog.NormalizeContent(req.GetString("content", ""))
 	if content == "" {
 		return mcp.NewToolResultError("content must not be empty. Use .plan-style prefixes: * (done), + (to-do), - (note), ? (question)."), nil
 	}
-	if err := validateDailyLogContent(content); err != nil {
-		return mcp.NewToolResultError(err.Error() + " Each line must start with * + - or ? followed by a space. No indentation allowed."), nil //nolint:nilerr // MCP tool error
+	if err := dailylog.ValidateContent(content); err != nil {
+		return mcp.NewToolResultError(err.Error() + " Each line must start with * + - or ? followed by a space. No indentation allowed."), nil
 	}
 
 	existing, err := s.findDailyLogForDate(ctx, userID, dayStart)
@@ -253,7 +209,7 @@ func (s *MCPService) handleSaveDailyLog(ctx context.Context, req mcp.CallToolReq
 		isNew = true
 	} else {
 		// Only today's log can be updated.
-		if !isDailyLogToday(existing) {
+		if !dailylog.IsToday(existing.CreatedTs) {
 			return mcp.NewToolResultError("past daily logs cannot be modified; use +/- prefixes in today's log instead. Daily logs are immutable after the 36-hour window."), nil
 		}
 		visibility := store.Protected
@@ -433,17 +389,17 @@ func parseCreatorName(name string) (int32, error) {
 	prefix := "users/"
 	rest, ok := strings.CutPrefix(name, prefix)
 	if !ok || rest == "" {
-		return 0, errors.Errorf(`creator must be in the format "users/{id}", got %q`, name)
+		return 0, fmt.Errorf(`creator must be in the format "users/{id}", got %q`, name)
 	}
 	var id int32
 	for _, ch := range rest {
 		if ch < '0' || ch > '9' {
-			return 0, errors.Errorf(`creator must be in the format "users/{id}", got %q`, name)
+			return 0, fmt.Errorf(`creator must be in the format "users/{id}", got %q`, name)
 		}
 		id = id*10 + int32(ch-'0')
 	}
 	if id <= 0 {
-		return 0, errors.Errorf(`creator must be in the format "users/{id}", got %q`, name)
+		return 0, fmt.Errorf(`creator must be in the format "users/{id}", got %q`, name)
 	}
 	return id, nil
 }

@@ -8,7 +8,7 @@ import { useMemos } from "@/hooks/useMemoQueries";
 import { useUserStats } from "@/hooks/useUserQueries";
 import { State } from "@/types/proto/api/v1/common_pb";
 import type { StatisticsData } from "@/types/statistics";
-import { combineFilters } from "@/utils/filter";
+import { combineFilters, MEMO_TYPE_FILTERS } from "@/utils/filter";
 
 export interface FilteredMemoStats {
   statistics: StatisticsData;
@@ -39,18 +39,18 @@ export const useFilteredMemoStats = (options: UseFilteredMemoStatsOptions = {}):
     switch (context) {
       case "explore":
         return {
-          filter: combineFilters(exploreVisibilityFilter, 'memo_type != "DAILY_LOG"'),
+          filter: combineFilters(exploreVisibilityFilter, MEMO_TYPE_FILTERS.EXCLUDE_DAILY_LOG),
           pageSize: 1000,
         };
       case "archived":
         return {
-          filter: 'memo_type != "DAILY_LOG"',
+          filter: MEMO_TYPE_FILTERS.EXCLUDE_DAILY_LOG,
           pageSize: 1000,
           state: State.ARCHIVED,
         };
       case "daily-log":
         return {
-          filter: 'memo_type == "DAILY_LOG"',
+          filter: MEMO_TYPE_FILTERS.DAILY_LOG_ONLY,
           pageSize: 1000,
         };
       default:

@@ -1,10 +1,11 @@
 import dayjs from "dayjs";
-import { ChevronDown } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronDown, PencilIcon } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import DailyLogContent from "@/components/DailyLogContent";
 import MemoEditor from "@/components/MemoEditor";
 import type { EditorState } from "@/components/MemoEditor/state";
+import { Button } from "@/components/ui/button";
 import { useMemoFilterContext } from "@/contexts/MemoFilterContext";
 import useCurrentUser from "@/hooks/useCurrentUser";
 import { useMemos } from "@/hooks/useMemoQueries";
@@ -13,7 +14,7 @@ import { cn } from "@/lib/utils";
 import type { Memo } from "@/types/proto/api/v1/memo_service_pb";
 import { MemoType, Visibility } from "@/types/proto/api/v1/memo_service_pb";
 import { buildDailyLogDateFilter, extractUserIDFromName, getSelectedDailyLogDate, validateDailyLogContent } from "@/utils/daily-log";
-import { combineFilters } from "@/utils/filter";
+import { combineFilters, MEMO_TYPE_FILTERS } from "@/utils/filter";
 import { useTranslate } from "@/utils/i18n";
 
 const DailyLog = () => {
@@ -22,6 +23,7 @@ const DailyLog = () => {
   const currentUser = useCurrentUser();
   const { filters } = useMemoFilterContext();
   const [showFormatGuide, setShowFormatGuide] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
 
   const selectedDate = getSelectedDailyLogDate(filters);
   const isToday = useMemo(() => dayjs(selectedDate).isSame(dayjs(), "day"), [selectedDate]);
@@ -38,7 +40,7 @@ const DailyLog = () => {
   );
 
   const dailyLogBaseFilter = useMemo(
-    () => combineFilters(`memo_type == "DAILY_LOG"`, buildDailyLogDateFilter(selectedDate)),
+    () => combineFilters(MEMO_TYPE_FILTERS.DAILY_LOG_ONLY, buildDailyLogDateFilter(selectedDate)),
     [selectedDate],
   );
   const currentUserID = extractUserIDFromName(currentUser?.name);
@@ -63,6 +65,16 @@ const DailyLog = () => {
     () => (workspaceDailyLogResponse?.memos ?? []).filter((memo) => memo.creator !== currentUser?.name && memo.name !== myDailyLog?.name),
     [currentUser?.name, myDailyLog?.name, workspaceDailyLogResponse?.memos],
   );
+
+  useEffect(() => {
+    if (!myDailyLog && isToday) {
+      setIsEditing(true);
+    }
+  }, [myDailyLog, isToday]);
+
+  const handleSaveComplete = () => {
+    setIsEditing(false);
+  };
 
   const dailyLogValidator = useMemo(
     () => (state: EditorState) => {
@@ -90,6 +102,8 @@ const DailyLog = () => {
     ],
     [t],
   );
+
+  const showEditor = isToday && (!myDailyLog || isEditing);
 
   return (
     <section className="w-full min-h-full bg-background text-foreground">
@@ -129,25 +143,42 @@ const DailyLog = () => {
           )}
         </div>
 
-        {/* My daily log: editor (today) or read-only (past) */}
         {isToday ? (
-          <MemoEditor
-            key={`${selectedDate}:${myDailyLog?.name ?? "new"}`}
-            className="w-full"
-            cacheKey={`daily-log-editor:${selectedDate}`}
-            memo={myDailyLog}
-            autoFocus={!myDailyLog}
-            placeholder={t("daily-log.editor.placeholder")}
-            defaultVisibility={Visibility.PROTECTED}
-            defaultType={MemoType.DAILY_LOG}
-            defaultCreateTime={selectedDateStart}
-            defaultUpdateTime={selectedDateStart}
-            hideVisibilitySelector
-            hideInsertMenu
-            hideMetadata
-            hideTimestamps
-            customValidator={dailyLogValidator}
-          />
+          showEditor ? (
+            <MemoEditor
+              key={`${selectedDate}:${myDailyLog?.name ?? "new"}`}
+              className="w-full"
+              cacheKey={`daily-log-editor:${selectedDate}`}
+              memo={myDailyLog}
+              autoFocus={!myDailyLog}
+              placeholder={t("daily-log.editor.placeholder")}
+              defaultVisibility={Visibility.PROTECTED}
+              defaultType={MemoType.DAILY_LOG}
+              defaultCreateTime={selectedDateStart}
+              defaultUpdateTime={selectedDateStart}
+              hideVisibilitySelector
+              hideInsertMenu
+              hideMetadata
+              hideTimestamps
+              customValidator={dailyLogValidator}
+              onConfirm={handleSaveComplete}
+            />
+          ) : myDailyLog ? (
+            <div className="rounded-lg border border-border bg-card px-4 py-4">
+              <div className="flex items-start justify-between gap-2">
+                <DailyLogContent content={myDailyLog.content} className="flex-1" />
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="shrink-0 h-8 w-8"
+                  onClick={() => setIsEditing(true)}
+                  title={t("common.edit")}
+                >
+                  <PencilIcon className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          ) : null
         ) : myDailyLog ? (
           <div className="rounded-lg border border-border bg-card px-4 py-4">
             <DailyLogContent content={myDailyLog.content} />

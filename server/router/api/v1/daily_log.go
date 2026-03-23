@@ -2,39 +2,21 @@ package v1
 
 import (
 	"context"
-	"fmt"
-	"strings"
 	"time"
 
 	"github.com/pkg/errors"
 
+	"github.com/usememos/memos/internal/dailylog"
 	v1pb "github.com/usememos/memos/proto/gen/api/v1"
 	"github.com/usememos/memos/store"
 )
 
 func normalizeDailyLogContent(content string) string {
-	content = strings.ReplaceAll(content, "\r\n", "\n")
-	content = strings.ReplaceAll(content, "\r", "\n")
-	return strings.TrimSpace(content)
+	return dailylog.NormalizeContent(content)
 }
 
 func validateDailyLogContent(content string) error {
-	normalized := normalizeDailyLogContent(content)
-	for index, line := range strings.Split(normalized, "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
-			return errors.Errorf("daily log line %d must be flat", index+1)
-		}
-		if strings.HasPrefix(strings.TrimSpace(line), "====") {
-			return errors.Errorf("daily log line %d must not contain day separators", index+1)
-		}
-		if len(line) > 0 && strings.ContainsRune("*+-?", rune(line[0])) && !strings.HasPrefix(line, fmt.Sprintf("%c ", line[0])) {
-			return errors.Errorf("daily log line %d has an invalid prefix", index+1)
-		}
-	}
-	return nil
+	return dailylog.ValidateContent(content)
 }
 
 // dailyLogDayBounds returns the [start, end) unix timestamps for the day
@@ -66,8 +48,7 @@ func dailyLogDayBounds(memo *v1pb.Memo) (int64, int64) {
 // The frontend enforces the exact calendar-day boundary via its own isToday
 // check; the backend acts as a lenient safety net.
 func isTodayDailyLog(memo *store.Memo) bool {
-	created := time.Unix(memo.CreatedTs, 0)
-	return time.Since(created) < 36*time.Hour
+	return dailylog.IsToday(memo.CreatedTs)
 }
 
 func isSupportedDailyLogUpdatePath(path string) bool {
@@ -78,7 +59,7 @@ func (s *APIV1Service) findDailyLogMemoForDay(ctx context.Context, creatorID int
 	startTs, endTs := dailyLogDayBounds(memo)
 	limit := 1
 	rowStatus := store.Normal
-	filter := fmt.Sprintf(`memo_type == "DAILY_LOG" && created_ts >= %d && created_ts < %d`, startTs, endTs)
+	filter := dailylog.BuildDateFilter(&startTs, &endTs)
 	existingMemo, err := s.Store.GetMemo(ctx, &store.FindMemo{
 		CreatorID:       &creatorID,
 		RowStatus:       &rowStatus,
@@ -114,7 +95,7 @@ func (s *APIV1Service) saveDailyLogForDate(ctx context.Context, user *store.User
 	endTs := dayStart.Add(24 * time.Hour).Unix()
 	limit := 1
 	rowStatus := store.Normal
-	filter := fmt.Sprintf(`memo_type == "DAILY_LOG" && created_ts >= %d && created_ts < %d`, startTs, endTs)
+	filter := dailylog.BuildDateFilter(&startTs, &endTs)
 	existingMemo, err := s.Store.GetMemo(ctx, &store.FindMemo{
 		CreatorID:       &user.ID,
 		RowStatus:       &rowStatus,

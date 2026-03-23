@@ -11,6 +11,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/lithammer/shortuuid/v4"
 
+	"github.com/usememos/memos/internal/dailylog"
 	v1pb "github.com/usememos/memos/proto/gen/api/v1"
 	storepb "github.com/usememos/memos/proto/gen/store"
 	"github.com/usememos/memos/server/auth"
@@ -118,14 +119,7 @@ func clampPageSize(raw string, defaultSize int) int {
 }
 
 func buildDailyLogFilter(startTs, endTs *int64) string {
-	parts := []string{`memo_type == "DAILY_LOG"`}
-	if startTs != nil {
-		parts = append(parts, fmt.Sprintf("created_ts >= %d", *startTs))
-	}
-	if endTs != nil {
-		parts = append(parts, fmt.Sprintf("created_ts < %d", *endTs))
-	}
-	return strings.Join(parts, " && ")
+	return dailylog.BuildDateFilter(startTs, endTs)
 }
 
 // -----------------------------------------------------------------------
