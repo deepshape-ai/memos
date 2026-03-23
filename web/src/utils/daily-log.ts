@@ -33,6 +33,11 @@ export const validateDailyLogContent = (content: string): DailyLogValidationResu
   return { valid: true };
 };
 
+export const extractPendingItems = (content: string): string[] => {
+  const lines = content.split("\n");
+  return lines.filter((line) => line.trimStart().startsWith("+ "));
+};
+
 export const getSelectedDailyLogDate = (filters: MemoFilter[]) => {
   return filters.find((filter) => filter.factor === "displayTime")?.value ?? dayjs().format("YYYY-MM-DD");
 };

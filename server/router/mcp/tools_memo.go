@@ -209,6 +209,8 @@ func (s *MCPService) registerMemoTools(mcpSrv *mcpserver.MCPServer) {
 	mcpSrv.AddTool(mcp.NewTool("memos_create_memo",
 		mcp.WithDescription("Create a new memo for capturing thoughts, ideas, links, or any free-form content in Markdown. "+
 			"Use #tag syntax inline for categorization (e.g. '#work project update'). "+
+			"Use @<uid> to reference other memos (e.g. '@abc123'). The uid is from the memo's 'name' field (name='memos/abc123' → uid='abc123'). "+
+			"Referenced memos will be rendered as clickable links in the UI. "+
 			"For structured daily progress tracking, use memos_save_daily_log instead."),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
@@ -222,7 +224,8 @@ func (s *MCPService) registerMemoTools(mcpSrv *mcpserver.MCPServer) {
 	), s.handleCreateMemo)
 
 	mcpSrv.AddTool(mcp.NewTool("memos_update_memo",
-		mcp.WithDescription("Update a memo's content, visibility, pin state, or archive state. Requires authentication and ownership. Omit any field to leave it unchanged."),
+		mcp.WithDescription("Update a memo's content, visibility, pin state, or archive state. Requires authentication and ownership. Omit any field to leave it unchanged. "+
+			"Content supports @<uid> references to other memos (e.g. '@abc123'). The uid is from the memo's 'name' field."),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(true),

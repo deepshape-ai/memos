@@ -112,7 +112,11 @@ func (s *MCPService) registerDailyLogTools(mcpSrv *mcpserver.MCPServer) {
 			"  - = note/observation (e.g. '- team chose PostgreSQL')\n"+
 			"  ? = open question (e.g. '? add rate limiting?')\n"+
 			"Lines without a prefix are also allowed (mentioned but not finished today). "+
-			"No indentation, no sections, no day separators."),
+			"No indentation, no sections, no day separators.\n\n"+
+			"Memo references: Use @<uid> to reference other memos (e.g. '@abc123'). "+
+			"The uid is the identifier from the memo's 'name' field (e.g. name='memos/abc123' → uid='abc123'). "+
+			"Use memos_list_memos or memos_search_memos to find memo uids. "+
+			"Referenced memos will be rendered as clickable links in the UI."),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(true),

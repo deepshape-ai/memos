@@ -5,6 +5,7 @@ import { memoServiceClient } from "@/connect";
 import { userKeys } from "@/hooks/useUserQueries";
 import type { ListMemosRequest, Memo } from "@/types/proto/api/v1/memo_service_pb";
 import { ListMemosRequestSchema, MemoSchema } from "@/types/proto/api/v1/memo_service_pb";
+import { getMemoUidFromName } from "@/utils/memo-ref";
 
 // Query keys factory for consistent cache management
 export const memoKeys = {
@@ -14,6 +15,7 @@ export const memoKeys = {
   details: () => [...memoKeys.all, "detail"] as const,
   detail: (name: string) => [...memoKeys.details(), name] as const,
   comments: (name: string) => [...memoKeys.all, "comments", name] as const,
+  byUids: (uids: string[]) => [...memoKeys.all, "byUids", uids] as const,
 };
 
 export function useMemos(request: Partial<ListMemosRequest> = {}) {
@@ -151,5 +153,38 @@ export function useMemoComments(name: string, options?: { enabled?: boolean }) {
     },
     enabled: options?.enabled ?? true,
     staleTime: 1000 * 60, // 1 minute
+  });
+}
+
+export function useMemosByUids(uids: string[], options?: { enabled?: boolean }) {
+  const queryClient = useQueryClient();
+  const uniqueUids = [...new Set(uids)].filter(Boolean).sort();
+
+  return useQuery({
+    queryKey: memoKeys.byUids(uniqueUids),
+    queryFn: async () => {
+      if (uniqueUids.length === 0) {
+        return new Map<string, Memo>();
+      }
+
+      const filter = uniqueUids.length === 1 ? `uid == "${uniqueUids[0]}"` : `uid in ["${uniqueUids.join('", "')}"]`;
+      const response = await memoServiceClient.listMemos(
+        create(ListMemosRequestSchema, {
+          filter,
+          pageSize: uniqueUids.length,
+        } as Record<string, unknown>),
+      );
+
+      const results = new Map<string, Memo>();
+      for (const memo of response.memos) {
+        const uid = getMemoUidFromName(memo.name);
+        results.set(uid, memo);
+        queryClient.setQueryData(memoKeys.detail(memo.name), memo);
+      }
+      return results;
+    },
+    enabled: options?.enabled ?? uniqueUids.length > 0,
+    staleTime: 1000 * 60,
+    gcTime: 1000 * 60 * 5,
   });
 }

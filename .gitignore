@@ -31,3 +31,7 @@ dist
 .claude
 
 resources/
+
+*.db
+*.db-shm
+*.db-wal

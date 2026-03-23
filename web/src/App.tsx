@@ -52,8 +52,14 @@ const App = () => {
     }
 
     document.title = instanceGeneralSetting.customProfile.title;
-    const link = document.querySelector("link[rel~='icon']") as HTMLLinkElement;
-    link.href = instanceGeneralSetting.customProfile.logoUrl || "/logo.webp";
+    const link = document.querySelector("#app-favicon") as HTMLLinkElement | null;
+    if (!link) {
+      return;
+    }
+
+    const logoUrl = instanceGeneralSetting.customProfile.logoUrl || "/logo.webp";
+    link.href = logoUrl;
+    link.type = logoUrl.endsWith(".ico") ? "image/x-icon" : "";
   }, [instanceGeneralSetting.customProfile]);
 
   return (

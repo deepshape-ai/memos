@@ -53,7 +53,6 @@ const MemoContent = (props: MemoContentProps) => {
           remarkPlugins={[remarkDisableSetext, remarkMath, remarkGfm, remarkBreaks, remarkTag, remarkPreserveType]}
           rehypePlugins={[rehypeRaw, [rehypeSanitize, SANITIZE_SCHEMA], rehypeKatex]}
           components={{
-            // Child components consume from MemoViewContext directly
             input: ((inputProps: React.ComponentProps<"input"> & { node?: Element }) => {
               if (inputProps.node && isTaskListItemNode(inputProps.node)) {
                 return <TaskListItem {...inputProps} />;

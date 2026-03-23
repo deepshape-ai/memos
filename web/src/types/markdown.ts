@@ -42,3 +42,16 @@ export function isTaskListItemElement(node: HastElement): boolean {
   const type = node.properties?.type;
   return typeof type === "string" && type === "checkbox";
 }
+
+export function isMemoRefElement(node: HastElement): boolean {
+  if (hasExtendedData(node) && node.data.mdastType === "memoRefNode") {
+    return true;
+  }
+
+  const className = node.properties?.className;
+  if (Array.isArray(className) && className.includes("memo-ref")) {
+    return true;
+  }
+
+  return false;
+}

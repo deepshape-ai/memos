@@ -1,9 +1,11 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import getCaretCoordinates from "textarea-caret";
 import { cn } from "@/lib/utils";
+import { MemoType } from "@/types/proto/api/v1/memo_service_pb";
 import { EDITOR_HEIGHT } from "../constants";
 import type { EditorProps } from "../types";
 import { editorCommands } from "./commands";
+import MemoSuggestions from "./MemoSuggestions";
 import SlashCommands from "./SlashCommands";
 import TagSuggestions from "./TagSuggestions";
 import { useListCompletion } from "./useListCompletion";
@@ -33,6 +35,7 @@ const Editor = forwardRef(function Editor(props: EditorProps, ref: React.Forward
     onContentChange: handleContentChangeCallback,
     isFocusMode,
     isInIME = false,
+    memoType,
     onCompositionStart,
     onCompositionEnd,
   } = props;
@@ -205,6 +208,7 @@ const Editor = forwardRef(function Editor(props: EditorProps, ref: React.Forward
         onCompositionEnd={onCompositionEnd}
       ></textarea>
       <TagSuggestions editorRef={editorRef} editorActions={ref} />
+      <MemoSuggestions editorRef={editorRef} editorActions={ref} enabled={memoType === MemoType.DAILY_LOG} />
       <SlashCommands editorRef={editorRef} editorActions={ref} commands={editorCommands} />
     </div>
   );

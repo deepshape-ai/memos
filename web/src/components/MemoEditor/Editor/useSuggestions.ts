@@ -15,6 +15,8 @@ export interface UseSuggestionsOptions<T> {
   items: T[];
   filterItems: (items: T[], searchQuery: string) => T[];
   onAutocomplete: (item: T, word: string, startIndex: number, actions: EditorRefActions) => void;
+  /** Whether the suggestions are active. When false, the popup won't show. */
+  enabled?: boolean;
 }
 
 export interface UseSuggestionsReturn<T> {
@@ -32,10 +34,13 @@ export function useSuggestions<T>({
   items,
   filterItems,
   onAutocomplete,
+  enabled = true,
 }: UseSuggestionsOptions<T>): UseSuggestionsReturn<T> {
   const [position, setPosition] = useState<Position | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const isProcessingRef = useRef(false);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
 
   const selectedRef = useRef(selectedIndex);
   selectedRef.current = selectedIndex;
@@ -90,7 +95,7 @@ export function useSuggestions<T>({
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    if (!isVisibleRef.current) return;
+    if (!enabledRef.current || !isVisibleRef.current) return;
 
     const suggestions = suggestionsRef.current;
     const selected = selectedRef.current;
@@ -113,7 +118,7 @@ export function useSuggestions<T>({
   };
 
   const handleInput = () => {
-    if (isProcessingRef.current) return;
+    if (!enabledRef.current || isProcessingRef.current) return;
 
     const editor = editorRef.current;
     if (!editor) return;
@@ -152,7 +157,7 @@ export function useSuggestions<T>({
     position,
     suggestions: suggestionsRef.current,
     selectedIndex,
-    isVisible: isVisibleRef.current,
+    isVisible: enabled && isVisibleRef.current,
     handleItemSelect: handleAutocomplete,
   };
 }

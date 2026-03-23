@@ -11,6 +11,7 @@ export type {
   LinkMemoDialogProps,
   LocationDialogProps,
   MemoEditorProps,
+  MemoSuggestionsProps,
   SlashCommandsProps,
   TagSuggestionsProps,
   VisibilitySelectorProps,

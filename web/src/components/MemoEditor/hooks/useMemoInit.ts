@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
-import type { Memo, MemoType, Visibility } from "@/types/proto/api/v1/memo_service_pb";
+import type { Memo } from "@/types/proto/api/v1/memo_service_pb";
 import type { EditorRefActions } from "../Editor";
-import { cacheService, memoService } from "../services";
+import { cacheService } from "../services";
 import { useEditorContext } from "../state";
 
 interface UseMemoInitOptions {
@@ -10,8 +10,7 @@ interface UseMemoInitOptions {
   cacheKey?: string;
   username: string;
   autoFocus?: boolean;
-  defaultVisibility?: Visibility;
-  defaultType?: MemoType;
+  defaultContent?: string;
   defaultCreateTime?: Date;
   defaultUpdateTime?: Date;
 }
@@ -22,30 +21,28 @@ export const useMemoInit = ({
   cacheKey,
   username,
   autoFocus,
-  defaultVisibility,
-  defaultType,
+  defaultContent,
   defaultCreateTime,
   defaultUpdateTime,
 }: UseMemoInitOptions) => {
-  const { actions, dispatch } = useEditorContext();
+  const { state, actions, dispatch } = useEditorContext();
   const initializedRef = useRef(false);
 
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
 
+    // If memo was already loaded via initialEditorState, only load cache
     if (memo) {
-      dispatch(actions.initMemo(memoService.fromMemo(memo)));
+      // Memo state was set synchronously via initialEditorState
+      // Only need to focus if autoFocus
     } else {
+      // Load cached content for new memos
       const cachedContent = cacheService.load(cacheService.key(username, cacheKey));
       if (cachedContent) {
         dispatch(actions.updateContent(cachedContent));
-      }
-      if (defaultVisibility !== undefined) {
-        dispatch(actions.setMetadata({ visibility: defaultVisibility }));
-      }
-      if (defaultType !== undefined) {
-        dispatch(actions.setMetadata({ type: defaultType }));
+      } else if (defaultContent) {
+        dispatch(actions.updateContent(defaultContent));
       }
       if (defaultCreateTime || defaultUpdateTime) {
         dispatch(
@@ -65,12 +62,12 @@ export const useMemoInit = ({
     cacheKey,
     username,
     autoFocus,
-    defaultVisibility,
-    defaultType,
+    defaultContent,
     defaultCreateTime,
     defaultUpdateTime,
     actions,
     dispatch,
     editorRef,
+    state.content,
   ]);
 };

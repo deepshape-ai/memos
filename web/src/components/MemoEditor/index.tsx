@@ -1,5 +1,6 @@
+import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import { toast } from "react-hot-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import useCurrentUser from "@/hooks/useCurrentUser";
@@ -7,7 +8,7 @@ import { memoKeys } from "@/hooks/useMemoQueries";
 import { userKeys } from "@/hooks/useUserQueries";
 import { handleError } from "@/lib/error";
 import { cn } from "@/lib/utils";
-import { MemoType } from "@/types/proto/api/v1/memo_service_pb";
+import { MemoType, Visibility } from "@/types/proto/api/v1/memo_service_pb";
 import { useTranslate } from "@/utils/i18n";
 import { convertVisibilityFromString } from "@/utils/memo";
 import { EditorContent, EditorMetadata, EditorToolbar, FocusModeExitButton, FocusModeOverlay, TimestampPopover } from "./components";
@@ -16,13 +17,63 @@ import type { EditorRefActions } from "./Editor";
 import { useAutoSave, useFocusMode, useKeyboard, useMemoInit } from "./hooks";
 import { cacheService, errorService, memoService, validationService } from "./services";
 import { EditorProvider, useEditorContext } from "./state";
+import type { EditorState } from "./state/types";
+import { initialState } from "./state/types";
 import type { MemoEditorProps } from "./types";
 
-const MemoEditor = (props: MemoEditorProps) => (
-  <EditorProvider>
-    <MemoEditorImpl {...props} />
-  </EditorProvider>
-);
+function getInitialEditorState(
+  memo: MemoEditorProps["memo"],
+  defaultType: MemoEditorProps["defaultType"],
+  defaultVisibility: MemoEditorProps["defaultVisibility"],
+  userGeneralSetting: { memoVisibility?: string } | null | undefined,
+): EditorState {
+  if (memo) {
+    return {
+      ...initialState,
+      content: memo.content ?? "",
+      metadata: {
+        ...initialState.metadata,
+        visibility: memo.visibility,
+        type: defaultType ?? memo.type,
+        attachments: memo.attachments,
+        relations: memo.relations,
+        location: memo.location,
+      },
+      timestamps: {
+        createTime: memo.createTime ? timestampDate(memo.createTime) : undefined,
+        updateTime: memo.updateTime ? timestampDate(memo.updateTime) : undefined,
+      },
+    };
+  }
+
+  const visibility =
+    defaultVisibility ??
+    (userGeneralSetting?.memoVisibility ? convertVisibilityFromString(userGeneralSetting.memoVisibility) : Visibility.PRIVATE);
+  const type = defaultType ?? MemoType.MEMO;
+
+  return {
+    ...initialState,
+    metadata: {
+      ...initialState.metadata,
+      visibility,
+      type,
+    },
+  };
+}
+
+const MemoEditor = (props: MemoEditorProps) => {
+  const { userGeneralSetting } = useAuth();
+  const initialEditorState = useMemo(
+    () => getInitialEditorState(props.memo, props.defaultType, props.defaultVisibility, userGeneralSetting),
+    [props.memo, props.defaultType, props.defaultVisibility, userGeneralSetting],
+  );
+
+  return (
+    <EditorProvider initialEditorState={initialEditorState}>
+      <MemoEditorImpl {...props} />
+    </EditorProvider>
+  );
+};
 
 const MemoEditorImpl: React.FC<MemoEditorProps> = ({
   className,
@@ -31,6 +82,7 @@ const MemoEditorImpl: React.FC<MemoEditorProps> = ({
   parentMemoName,
   autoFocus,
   placeholder,
+  defaultContent,
   defaultVisibility: defaultVisibilityProp,
   defaultType,
   defaultCreateTime,
@@ -48,14 +100,8 @@ const MemoEditorImpl: React.FC<MemoEditorProps> = ({
   const currentUser = useCurrentUser();
   const editorRef = useRef<EditorRefActions>(null);
   const { state, actions, dispatch } = useEditorContext();
-  const { userGeneralSetting } = useAuth();
 
   const memoName = memo?.name;
-
-  // Get default visibility from user settings
-  const defaultVisibility =
-    defaultVisibilityProp ??
-    (userGeneralSetting?.memoVisibility ? convertVisibilityFromString(userGeneralSetting.memoVisibility) : undefined);
 
   useMemoInit({
     editorRef,
@@ -63,8 +109,7 @@ const MemoEditorImpl: React.FC<MemoEditorProps> = ({
     cacheKey,
     username: currentUser?.name ?? "",
     autoFocus,
-    defaultVisibility,
-    defaultType,
+    defaultContent,
     defaultCreateTime,
     defaultUpdateTime,
   });
@@ -127,15 +172,15 @@ const MemoEditorImpl: React.FC<MemoEditorProps> = ({
       // Daily log uses upsert — keep editor content after save so the user
       // can continue editing. The query invalidation will update the memo prop
       // via the parent component's React key change.
-      const isDailyLog = defaultType === MemoType.DAILY_LOG;
+      const isDailyLog = state.metadata.type === MemoType.DAILY_LOG;
       if (isDailyLog) {
         toast.success(t("daily-log.saved"));
       }
       if (!isDailyLog) {
         // Reset editor state to initial values for regular memos
         dispatch(actions.reset());
-        if (!memoName && defaultVisibility) {
-          dispatch(actions.setMetadata({ visibility: defaultVisibility }));
+        if (!memoName && defaultVisibilityProp) {
+          dispatch(actions.setMetadata({ visibility: defaultVisibilityProp }));
         }
         if (!memoName && defaultType !== undefined) {
           dispatch(actions.setMetadata({ type: defaultType }));

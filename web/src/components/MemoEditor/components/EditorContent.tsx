@@ -63,6 +63,7 @@ export const EditorContent = forwardRef<EditorRefActions, EditorContentProps>(({
         placeholder={placeholder || ""}
         isFocusMode={state.ui.isFocusMode}
         isInIME={state.ui.isComposing}
+        memoType={state.metadata.type}
         onContentChange={handleContentChange}
         onPaste={handlePaste}
         onCompositionStart={handleCompositionStart}

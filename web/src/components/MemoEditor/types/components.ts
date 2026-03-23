@@ -10,6 +10,7 @@ export interface MemoEditorProps {
   className?: string;
   cacheKey?: string;
   placeholder?: string;
+  defaultContent?: string;
   defaultVisibility?: Visibility;
   defaultType?: MemoType;
   defaultCreateTime?: Date;
@@ -91,6 +92,12 @@ export interface TagSuggestionsProps {
   editorActions: React.ForwardedRef<EditorRefActions>;
 }
 
+export interface MemoSuggestionsProps {
+  editorRef: React.RefObject<HTMLTextAreaElement>;
+  editorActions: React.ForwardedRef<EditorRefActions>;
+  enabled?: boolean;
+}
+
 export interface SlashCommandsProps {
   editorRef: React.RefObject<HTMLTextAreaElement>;
   editorActions: React.ForwardedRef<EditorRefActions>;
@@ -105,6 +112,7 @@ export interface EditorProps {
   onPaste: (event: React.ClipboardEvent) => void;
   isFocusMode?: boolean;
   isInIME?: boolean;
+  memoType?: MemoType;
   onCompositionStart?: () => void;
   onCompositionEnd?: () => void;
 }

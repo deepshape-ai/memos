@@ -13,7 +13,13 @@ import { useUser } from "@/hooks/useUserQueries";
 import { cn } from "@/lib/utils";
 import type { Memo } from "@/types/proto/api/v1/memo_service_pb";
 import { MemoType, Visibility } from "@/types/proto/api/v1/memo_service_pb";
-import { buildDailyLogDateFilter, extractUserIDFromName, getSelectedDailyLogDate, validateDailyLogContent } from "@/utils/daily-log";
+import {
+  buildDailyLogDateFilter,
+  extractPendingItems,
+  extractUserIDFromName,
+  getSelectedDailyLogDate,
+  validateDailyLogContent,
+} from "@/utils/daily-log";
 import { combineFilters, MEMO_TYPE_FILTERS } from "@/utils/filter";
 import { useTranslate } from "@/utils/i18n";
 
@@ -49,10 +55,25 @@ const DailyLog = () => {
     [currentUserID, dailyLogBaseFilter],
   );
 
+  const yesterdayDate = useMemo(() => dayjs(selectedDate).subtract(1, "day").format("YYYY-MM-DD"), [selectedDate]);
+  const yesterdayFilter = useMemo(
+    () =>
+      combineFilters(
+        MEMO_TYPE_FILTERS.DAILY_LOG_ONLY,
+        buildDailyLogDateFilter(yesterdayDate),
+        currentUserID ? `creator_id == ${currentUserID}` : `creator_id == -1`,
+      ),
+    [yesterdayDate, currentUserID],
+  );
+
   const { data: myDailyLogResponse, isLoading: isLoadingMyDailyLog } = useMemos({
     filter: myDailyLogFilter,
     pageSize: 10,
     orderBy: "create_time desc",
+  });
+  const { data: yesterdayLogResponse } = useMemos({
+    filter: yesterdayFilter,
+    pageSize: 1,
   });
   const { data: workspaceDailyLogResponse, isLoading: isLoadingWorkspaceDailyLogs } = useMemos({
     filter: dailyLogBaseFilter,
@@ -61,6 +82,12 @@ const DailyLog = () => {
   });
 
   const myDailyLog = myDailyLogResponse?.memos.at(0);
+  const yesterdayLog = yesterdayLogResponse?.memos.at(0);
+  const pendingFromYesterday = useMemo(() => {
+    if (!yesterdayLog?.content) return undefined;
+    const items = extractPendingItems(yesterdayLog.content);
+    return items.length > 0 ? items.join("\n") : undefined;
+  }, [yesterdayLog]);
   const workspaceDailyLogs = useMemo(
     () => (workspaceDailyLogResponse?.memos ?? []).filter((memo) => memo.creator !== currentUser?.name && memo.name !== myDailyLog?.name),
     [currentUser?.name, myDailyLog?.name, workspaceDailyLogResponse?.memos],
@@ -152,6 +179,7 @@ const DailyLog = () => {
               memo={myDailyLog}
               autoFocus={!myDailyLog}
               placeholder={t("daily-log.editor.placeholder")}
+              defaultContent={pendingFromYesterday}
               defaultVisibility={Visibility.PROTECTED}
               defaultType={MemoType.DAILY_LOG}
               defaultCreateTime={selectedDateStart}
@@ -217,7 +245,7 @@ const WorkspaceDailyLogCard = ({ memo }: { memo: Memo }) => {
   const creator = useUser(memo.creator).data;
   return (
     <div className="rounded-lg border border-border bg-card px-4 py-3">
-      <p className="mb-2 text-xs font-medium text-muted-foreground">{creator?.displayName || creator?.name || memo.creator}</p>
+      <p className="mb-2 text-xs font-medium text-muted-foreground">{creator?.displayName || creator?.username || memo.creator}</p>
       <DailyLogContent content={memo.content} />
     </div>
   );
