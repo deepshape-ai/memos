@@ -30,7 +30,10 @@ env:
 jobs:
   release:
     if: github.repository == 'deepshape-ai/memos'
-    runs-on: [self-hosted, deeplake]
+    # Org self-hosted runner groups block public repos by default; automatically use
+    # [self-hosted, deeplake] if this repo is private or USE_DEEPLAKE_RUNNER=true,
+    # otherwise use free GitHub-hosted ubuntu-latest.
+    runs-on: ${{ fromJSON((github.event.repository.private || vars.USE_DEEPLAKE_RUNNER == 'true') && '["self-hosted","deeplake"]' || '"ubuntu-latest"') }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -38,44 +41,72 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve release version
-        id: ver
+      - name: Resolve release version and runner network settings
+        id: cfg
         run: |
           set -euo pipefail
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            tag="${GITHUB_REF_NAME#v}"
-            version="${tag}"
+            version="${GITHUB_REF_NAME#v}"
           else
             version="26.11.3-ds.$(TZ=Asia/Shanghai date +%Y%m%d)-${GITHUB_SHA::7}"
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "Release version: ${version}"
 
+          if [[ "${RUNNER_ENVIRONMENT:-}" == "self-hosted" ]]; then
+            echo "proxy=${NAS_PROXY}" >> "$GITHUB_OUTPUT"
+            echo "alpine_mirror=mirrors.ustc.edu.cn" >> "$GITHUB_OUTPUT"
+            echo "npm_registry=https://registry.npmmirror.com" >> "$GITHUB_OUTPUT"
+            echo "goproxy=https://goproxy.cn,https://proxy.golang.org,direct" >> "$GITHUB_OUTPUT"
+            echo "no_proxy=127.0.0.1,localhost,.npmmirror.com,mirrors.ustc.edu.cn,goproxy.cn" >> "$GITHUB_OUTPUT"
+            echo "Runner mode: self-hosted (NAS proxy + China mirrors)"
+          else
+            echo "proxy=" >> "$GITHUB_OUTPUT"
+            echo "alpine_mirror=" >> "$GITHUB_OUTPUT"
+            echo "npm_registry=" >> "$GITHUB_OUTPUT"
+            echo "goproxy=" >> "$GITHUB_OUTPUT"
+            echo "no_proxy=" >> "$GITHUB_OUTPUT"
+            echo "Runner mode: GitHub-hosted (direct)"
+          fi
+
       - name: Build linux/amd64 image and run release smoke checks
         id: build
         env:
           DOCKER_BUILDKIT: "1"
-          VERSION: ${{ steps.ver.outputs.version }}
+          VERSION: ${{ steps.cfg.outputs.version }}
           IMAGE: ghcr.io/deepshape-ai/memos
+          BUILD_PROXY: ${{ steps.cfg.outputs.proxy }}
+          BUILD_NO_PROXY: ${{ steps.cfg.outputs.no_proxy }}
+          ALPINE_MIRROR: ${{ steps.cfg.outputs.alpine_mirror }}
+          NPM_REGISTRY: ${{ steps.cfg.outputs.npm_registry }}
+          GOPROXY_VAL: ${{ steps.cfg.outputs.goproxy }}
         run: |
           set -euo pipefail
-          docker build --network host \
-            -f scripts/Dockerfile \
-            --build-arg "VERSION=${VERSION}" \
-            --build-arg "COMMIT=${GITHUB_SHA}" \
-            --build-arg "ALPINE_MIRROR=mirrors.ustc.edu.cn" \
-            --build-arg "NPM_REGISTRY=https://registry.npmmirror.com" \
-            --build-arg "GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct" \
-            --build-arg "HTTP_PROXY=${NAS_PROXY}" \
-            --build-arg "HTTPS_PROXY=${NAS_PROXY}" \
-            --build-arg "http_proxy=${NAS_PROXY}" \
-            --build-arg "https_proxy=${NAS_PROXY}" \
-            --build-arg "NO_PROXY=127.0.0.1,localhost,.npmmirror.com,mirrors.ustc.edu.cn,goproxy.cn" \
-            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
-            -t "${IMAGE}:${VERSION}" \
-            -t "${IMAGE}:latest" \
-            .
+          build_args=(
+            --platform linux/amd64
+            -f scripts/Dockerfile
+            --build-arg "VERSION=${VERSION}"
+            --build-arg "COMMIT=${GITHUB_SHA}"
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}"
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
+            -t "${IMAGE}:${VERSION}"
+            -t "${IMAGE}:latest"
+          )
+          if [[ -n "$BUILD_PROXY" ]]; then
+            build_args+=(
+              --network host
+              --build-arg "HTTP_PROXY=${BUILD_PROXY}"
+              --build-arg "HTTPS_PROXY=${BUILD_PROXY}"
+              --build-arg "http_proxy=${BUILD_PROXY}"
+              --build-arg "https_proxy=${BUILD_PROXY}"
+              --build-arg "NO_PROXY=${BUILD_NO_PROXY}"
+            )
+          fi
+          [[ -n "$ALPINE_MIRROR" ]] && build_args+=(--build-arg "ALPINE_MIRROR=${ALPINE_MIRROR}")
+          [[ -n "$NPM_REGISTRY" ]] && build_args+=(--build-arg "NPM_REGISTRY=${NPM_REGISTRY}")
+          [[ -n "$GOPROXY_VAL" ]] && build_args+=(--build-arg "GOPROXY=${GOPROXY_VAL}")
+
+          docker build "${build_args[@]}" .
 
           # Release smoke check: boot isolated container, verify /healthz, /api/instance/profile, and /mcp tool catalog
           smoke_dir=$(mktemp -d)
@@ -126,8 +157,8 @@ jobs:
       - name: Login to GHCR
         uses: docker/login-action@v3
         env:
-          HTTP_PROXY: ${{ env.NAS_PROXY }}
-          HTTPS_PROXY: ${{ env.NAS_PROXY }}
+          HTTP_PROXY: ${{ steps.cfg.outputs.proxy }}
+          HTTPS_PROXY: ${{ steps.cfg.outputs.proxy }}
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -136,9 +167,9 @@ jobs:
       - name: Push image to GHCR
         id: push
         env:
-          HTTP_PROXY: ${{ env.NAS_PROXY }}
-          HTTPS_PROXY: ${{ env.NAS_PROXY }}
-          VERSION: ${{ steps.ver.outputs.version }}
+          HTTP_PROXY: ${{ steps.cfg.outputs.proxy }}
+          HTTPS_PROXY: ${{ steps.cfg.outputs.proxy }}
+          VERSION: ${{ steps.cfg.outputs.version }}
           IMAGE: ghcr.io/deepshape-ai/memos
         run: |
           set -euo pipefail
@@ -156,7 +187,7 @@ jobs:
           DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/home/op/memos' }}
           LOCAL_REGISTRY: ${{ vars.LOCAL_REGISTRY || 'registry.deepshape.cn' }}
           MEMOS_PUBLIC_URL: ${{ vars.MEMOS_PUBLIC_URL || '' }}
-          VERSION: ${{ steps.ver.outputs.version }}
+          VERSION: ${{ steps.cfg.outputs.version }}
         run: |
           set -euo pipefail
           if [[ -z "${DEPLOY_SSH_KEY}" || -z "${DEPLOY_HOST}" ]]; then
@@ -175,7 +206,7 @@ jobs:
           unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 
           ssh "${SSH_OPTS[@]}" "$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR/data' '$DEPLOY_DIR/backups'"
-          docker image save "$local_image" | gzip -1 | ssh "${SSH_OPTS[@]}" "$DEPLOY_HOST" 'gunzip | docker image load'
+          docker image save --platform linux/amd64 "$local_image" | gzip -1 | ssh "${SSH_OPTS[@]}" "$DEPLOY_HOST" 'gunzip | docker image load'
           ssh "${SSH_OPTS[@]}" "$DEPLOY_HOST" docker image push "$local_image" || true
           scp "${SSH_OPTS[@]}" deploy/compose.yaml "$DEPLOY_HOST:$DEPLOY_DIR/.compose.yaml.next"
 
@@ -237,8 +268,8 @@ jobs:
       - name: Write release summary
         run: |
           {
-            echo "## Memos Release \`${{ steps.ver.outputs.version }}\`"
-            echo "- Image: \`ghcr.io/deepshape-ai/memos:${{ steps.ver.outputs.version }}\`"
+            echo "## Memos Release \`${{ steps.cfg.outputs.version }}\`"
+            echo "- Image: \`ghcr.io/deepshape-ai/memos:${{ steps.cfg.outputs.version }}\`"
             echo "- Digest: \`${{ steps.push.outputs.digest }}\`"
             echo "- Commit: \`${{ github.sha }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
