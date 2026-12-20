@@ -12,7 +12,7 @@ import (
 )
 
 func TestCuratedOperationIDsStayMemoFocused(t *testing.T) {
-	require.Len(t, curatedOperationIDs, 34)
+	require.Len(t, curatedOperationIDs, 35)
 
 	for _, operationID := range curatedOperationIDs {
 		require.NotContains(t, operationID, "Admin")
@@ -21,8 +21,8 @@ func TestCuratedOperationIDsStayMemoFocused(t *testing.T) {
 		if operationID != "AuthService_GetCurrentUser" {
 			require.NotContains(t, operationID, "AuthService_")
 		}
-		// Saved memo views are the only user resource exposed through MCP.
-		if operationID != "UserService_ListMemoViews" {
+		// Saved memo views and user memo/tag stats are the only user resources exposed through MCP.
+		if operationID != "UserService_ListMemoViews" && operationID != "UserService_GetUserStats" {
 			require.NotContains(t, operationID, "UserService_")
 		}
 		require.NotContains(t, operationID, "AIService_")

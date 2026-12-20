@@ -186,6 +186,7 @@ resolve its own user — the single allowed auth/identity operation):
 | `AttachmentService_GetAttachment` | `attachment_get_attachment` |
 | `AttachmentService_DeleteAttachment` | `attachment_delete_attachment` |
 | `UserService_ListMemoViews` | `user_list_memo_views` |
+| `UserService_GetUserStats` | `user_get_user_stats` |
 | `AuthService_GetCurrentUser` | `auth_get_current_user` |
 | `SpaceService_ListSpaces` | `space_list_spaces` |
 | `SpaceService_GetSpace` | `space_get_space` |
