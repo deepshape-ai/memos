@@ -46,12 +46,21 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            version="${GITHUB_REF_NAME#v}"
+            raw_tag="${GITHUB_REF_NAME#v}"
+            if bash scripts/release_version.sh version "$raw_tag" >/dev/null 2>&1; then
+              app_version="$raw_tag"
+              image_tag="$raw_tag"
+            else
+              app_version="$(bash scripts/release_version.sh development-version .)"
+              image_tag="$raw_tag"
+            fi
           else
-            version="26.11.3-ds.$(TZ=Asia/Shanghai date +%Y%m%d)-${GITHUB_SHA::7}"
+            app_version="$(bash scripts/release_version.sh development-version .)"
+            image_tag="$app_version"
           fi
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "Release version: ${version}"
+          echo "version=${app_version}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
+          echo "App version: ${app_version}, Image tag: ${image_tag}"
 
           if [[ "${RUNNER_ENVIRONMENT:-}" == "self-hosted" ]]; then
             echo "proxy=${NAS_PROXY}" >> "$GITHUB_OUTPUT"
@@ -74,6 +83,7 @@ jobs:
         env:
           DOCKER_BUILDKIT: "1"
           VERSION: ${{ steps.cfg.outputs.version }}
+          IMAGE_TAG: ${{ steps.cfg.outputs.image_tag }}
           IMAGE: ghcr.io/deepshape-ai/memos
           BUILD_PROXY: ${{ steps.cfg.outputs.proxy }}
           BUILD_NO_PROXY: ${{ steps.cfg.outputs.no_proxy }}
@@ -89,7 +99,7 @@ jobs:
             --build-arg "COMMIT=${GITHUB_SHA}"
             --label "org.opencontainers.image.revision=${GITHUB_SHA}"
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
-            -t "${IMAGE}:${VERSION}"
+            -t "${IMAGE}:${IMAGE_TAG}"
             -t "${IMAGE}:latest"
           )
           if [[ -n "$BUILD_PROXY" ]]; then
@@ -117,10 +127,12 @@ jobs:
           }
           trap cleanup_smoke EXIT
 
-          cid=$(docker run -d --rm \
+          cid=$(docker run -d \
+            -e "MEMOS_UID=$(id -u)" \
+            -e "MEMOS_GID=$(id -g)" \
             -p 127.0.0.1::5230 \
             -v "${smoke_dir}:/var/opt/memos" \
-            "${IMAGE}:${VERSION}")
+            "${IMAGE}:${IMAGE_TAG}")
           smoke_port=$(docker port "$cid" 5230/tcp | head -n 1 | awk -F: '{print $NF}')
           smoke_base="http://127.0.0.1:${smoke_port}"
 
@@ -169,13 +181,13 @@ jobs:
         env:
           HTTP_PROXY: ${{ steps.cfg.outputs.proxy }}
           HTTPS_PROXY: ${{ steps.cfg.outputs.proxy }}
-          VERSION: ${{ steps.cfg.outputs.version }}
+          IMAGE_TAG: ${{ steps.cfg.outputs.image_tag }}
           IMAGE: ghcr.io/deepshape-ai/memos
         run: |
           set -euo pipefail
-          docker push "${IMAGE}:${VERSION}"
+          docker push "${IMAGE}:${IMAGE_TAG}"
           docker push "${IMAGE}:latest"
-          digest=$(docker image inspect "${IMAGE}:${VERSION}" --format '{{index .RepoDigests 0}}')
+          digest=$(docker image inspect "${IMAGE}:${IMAGE_TAG}" --format '{{index .RepoDigests 0}}')
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
           echo "Published ${digest}"
 
@@ -187,7 +199,7 @@ jobs:
           DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/home/op/memos' }}
           LOCAL_REGISTRY: ${{ vars.LOCAL_REGISTRY || 'registry.deepshape.cn' }}
           MEMOS_PUBLIC_URL: ${{ vars.MEMOS_PUBLIC_URL || '' }}
-          VERSION: ${{ steps.cfg.outputs.version }}
+          IMAGE_TAG: ${{ steps.cfg.outputs.image_tag }}
         run: |
           set -euo pipefail
           if [[ -z "${DEPLOY_SSH_KEY}" || -z "${DEPLOY_HOST}" ]]; then
@@ -201,8 +213,8 @@ jobs:
           trap 'rm -f ~/.ssh/memos_deploy' EXIT
 
           SSH_OPTS=(-F /dev/null -i ~/.ssh/memos_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=~/.ssh/known_hosts)
-          local_image="${LOCAL_REGISTRY}/memos:${VERSION}"
-          docker tag "ghcr.io/deepshape-ai/memos:${VERSION}" "$local_image"
+          local_image="${LOCAL_REGISTRY}/memos:${IMAGE_TAG}"
+          docker tag "ghcr.io/deepshape-ai/memos:${IMAGE_TAG}" "$local_image"
           unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 
           ssh "${SSH_OPTS[@]}" "$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR/data' '$DEPLOY_DIR/backups'"
@@ -238,8 +250,10 @@ jobs:
 
           next_env=$(mktemp "$deploy_dir/.env.next.XXXXXX")
           chmod 600 "$next_env"
-          sed '/^MEMOS_IMAGE=/d' .env > "$next_env"
+          sed '/^MEMOS_IMAGE=/d; /^MEMOS_UID=/d; /^MEMOS_GID=/d' .env > "$next_env"
           printf 'MEMOS_IMAGE=%s\n' "$image" >> "$next_env"
+          printf 'MEMOS_UID=%s\n' "$(id -u)" >> "$next_env"
+          printf 'MEMOS_GID=%s\n' "$(id -g)" >> "$next_env"
           mv "$next_env" .env
 
           docker compose up -d --wait --wait-timeout 90
@@ -268,8 +282,9 @@ jobs:
       - name: Write release summary
         run: |
           {
-            echo "## Memos Release \`${{ steps.cfg.outputs.version }}\`"
-            echo "- Image: \`ghcr.io/deepshape-ai/memos:${{ steps.cfg.outputs.version }}\`"
+            echo "## Memos Release \`${{ steps.cfg.outputs.image_tag }}\`"
+            echo "- App Version: \`${{ steps.cfg.outputs.version }}\`"
+            echo "- Image: \`ghcr.io/deepshape-ai/memos:${{ steps.cfg.outputs.image_tag }}\`"
             echo "- Digest: \`${{ steps.push.outputs.digest }}\`"
             echo "- Commit: \`${{ github.sha }}\`"
           } >> "$GITHUB_STEP_SUMMARY"

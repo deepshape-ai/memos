@@ -12,6 +12,8 @@ services:
         required: false
     environment:
       TZ: ${MEMOS_TZ:-Asia/Shanghai}
+      MEMOS_UID: ${MEMOS_UID:-10001}
+      MEMOS_GID: ${MEMOS_GID:-10001}
       MEMOS_PORT: "5230"
       MEMOS_INSTANCE_URL: ${MEMOS_INSTANCE_URL:-}
     volumes:
