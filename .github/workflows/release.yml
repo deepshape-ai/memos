@@ -1,358 +1,244 @@
-name: Release
+name: Release Memos
+
+run-name: "Release Memos ${{ github.ref_name }}"
 
 on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Deploy built image to ops host (requires DEPLOY_SSH_KEY and DEPLOY_HOST secrets)"
+        type: boolean
+        default: true
   push:
     tags:
-      # Calendar tags only (26.10.0, 26.10.1, 26.10.0-rc.1); legacy v0.x tags
-      # are rejected by scripts/release_version.sh and must not start a run.
-      - "[1-9][0-9].*"
-  workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+      - "26.*"
+      - "v*"
 
 permissions:
   contents: read
+  packages: write
+
+concurrency:
+  group: release-memos
+  cancel-in-progress: false
 
 env:
-  ARTIFACT_RETENTION_DAYS: 60
-  ARTIFACT_PREFIX: memos
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
+  DOCKER_BUILD_SUMMARY: "false"
+  NAS_PROXY: http://127.0.0.1:7890
 
 jobs:
-  upgrade-smoke:
-    name: Verify fresh install and stable upgrade
-    uses: ./.github/workflows/upgrade-smoke.yml
-
-  prepare:
-    name: Extract Version
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      tag: ${{ steps.version.outputs.tag }}
-      series: ${{ steps.version.outputs.series }}
-      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
-      previous_tag: ${{ steps.version.outputs.previous_tag }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-        with:
-          # Previous-release detection walks tags reachable from the release commit.
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Extract version
-        id: version
-        env:
-          REF_NAME: ${{ github.ref_name }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "tag=" >> "$GITHUB_OUTPUT"
-            version="$(bash scripts/release_version.sh development-version)"
-            echo "version=$version" >> "$GITHUB_OUTPUT"
-            echo "series=" >> "$GITHUB_OUTPUT"
-            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          bash scripts/release_version.sh version "$REF_NAME" >> "$GITHUB_OUTPUT"
-          # Release notes span from the previous stable release, not the last
-          # release candidate. An empty value lets GitHub pick the range.
-          previous_tag="$(bash scripts/release_version.sh previous-tag . || true)"
-          echo "previous_tag=${previous_tag}" >> "$GITHUB_OUTPUT"
-
-  build-frontend:
-    name: Build Frontend
-    needs: [prepare, upgrade-smoke]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup web
-        uses: ./.github/actions/setup-web
-
-      - name: Build frontend release assets
-        working-directory: web
-        run: pnpm release
-
-      - name: Upload frontend artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-dist
-          path: server/frontend/dist
-          retention-days: 1
-
-  build-binaries:
-    name: Build ${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm && format('v{0}', matrix.goarm) || '' }}
-    needs: [prepare, build-frontend]
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm64
-          - goos: linux
-            goarch: arm
-            goarm: "7"
-          - goos: darwin
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
-          - goos: windows
-            goarch: amd64
-          - goos: windows
-            goarch: arm64
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Go
-        uses: ./.github/actions/setup-go
-
-      - name: Download frontend artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: server/frontend/dist
-
-      - name: Build binary
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          GOARM: ${{ matrix.goarm }}
-          CGO_ENABLED: "0"
-        run: |
-          output_name="memos"
-          if [ "$GOOS" = "windows" ]; then
-            output_name="memos.exe"
-          fi
-
-          mkdir -p build
-
-          go build \
-            -trimpath \
-            -ldflags="-s -w -X github.com/usememos/memos/internal/version.Version=${{ needs.prepare.outputs.version }} -X github.com/usememos/memos/internal/version.Commit=${{ github.sha }} -extldflags '-static'" \
-            -tags netgo,osusergo \
-            -o "build/${output_name}" \
-            ./cmd/memos
-
-      - name: Package binary
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          GOARM: ${{ matrix.goarm }}
-        run: |
-          cd build
-
-          package_name="${ARTIFACT_PREFIX}_${VERSION}_${GOOS}_${GOARCH}"
-          if [ -n "$GOARM" ]; then
-            package_name="${package_name}v${GOARM}"
-          fi
-
-          if [ "$GOOS" = "windows" ]; then
-            artifact_name="${package_name}.zip"
-            zip -q "${artifact_name}" memos.exe
-          else
-            artifact_name="${package_name}.tar.gz"
-            tar czf "${artifact_name}" memos
-          fi
-
-          echo "artifact_name=${artifact_name}" >> "$GITHUB_ENV"
-
-      - name: Upload binary artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.artifact_name }}
-          path: build/${{ env.artifact_name }}
-          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
-
-  checksums:
-    name: Generate Checksums
-    needs: [prepare, build-binaries]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download binary artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          pattern: ${{ env.ARTIFACT_PREFIX }}_*
-          merge-multiple: true
-
-      - name: Generate checksums
-        working-directory: artifacts
-        run: sha256sum * > checksums.txt
-
-      - name: Upload checksum artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: checksums
-          path: artifacts/checksums.txt
-          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
-
   release:
-    name: Publish GitHub Release
-    needs: [prepare, build-binaries, checksums]
-    if: github.event_name != 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    if: github.repository == 'deepshape-ai/memos'
+    runs-on: [self-hosted, deeplake]
+    timeout-minutes: 45
     steps:
-      - name: Download binary artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          path: artifacts
-          pattern: ${{ env.ARTIFACT_PREFIX }}_*
-          merge-multiple: true
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Download checksum artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: checksums
-          path: artifacts
+      - name: Resolve release version
+        id: ver
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF_NAME#v}"
+            version="${tag}"
+          else
+            version="26.11.3-ds.$(TZ=Asia/Shanghai date +%Y%m%d)-${GITHUB_SHA::7}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "Release version: ${version}"
 
-      - name: Publish release assets
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          name: ${{ needs.prepare.outputs.tag }}
-          prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
-          make_latest: ${{ needs.prepare.outputs.is_prerelease != 'true' }}
-          generate_release_notes: true
-          previous_tag: ${{ needs.prepare.outputs.previous_tag }}
-          files: artifacts/*
-
-  build-push:
-    name: Build Image ${{ matrix.platform }}
-    needs: [prepare, build-frontend]
-    if: github.event_name != 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        platform:
-          - linux/amd64
-          - linux/arm/v7
-          - linux/arm64
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Download frontend artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: server/frontend/dist
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_TOKEN }}
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-
-      - name: Build and push by digest
+      - name: Build linux/amd64 image and run release smoke checks
         id: build
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./scripts/Dockerfile
-          platforms: ${{ matrix.platform }}
-          build-args: |
-            VERSION=${{ needs.prepare.outputs.version }}
-            COMMIT=${{ github.sha }}
-          cache-from: type=gha,scope=release-${{ matrix.platform }}
-          cache-to: type=gha,mode=max,scope=release-${{ matrix.platform }}
-          outputs: type=image,name=neosmemo/memos,push-by-digest=true,name-canonical=true,push=true
-
-      - name: Export digest
+        env:
+          DOCKER_BUILDKIT: "1"
+          VERSION: ${{ steps.ver.outputs.version }}
+          IMAGE: ghcr.io/deepshape-ai/memos
         run: |
-          mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
+          set -euo pipefail
+          docker build --network host \
+            -f scripts/Dockerfile \
+            --build-arg "VERSION=${VERSION}" \
+            --build-arg "COMMIT=${GITHUB_SHA}" \
+            --build-arg "ALPINE_MIRROR=mirrors.ustc.edu.cn" \
+            --build-arg "NPM_REGISTRY=https://registry.npmmirror.com" \
+            --build-arg "GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct" \
+            --build-arg "HTTP_PROXY=${NAS_PROXY}" \
+            --build-arg "HTTPS_PROXY=${NAS_PROXY}" \
+            --build-arg "http_proxy=${NAS_PROXY}" \
+            --build-arg "https_proxy=${NAS_PROXY}" \
+            --build-arg "NO_PROXY=127.0.0.1,localhost,.npmmirror.com,mirrors.ustc.edu.cn,goproxy.cn" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            -t "${IMAGE}:${VERSION}" \
+            -t "${IMAGE}:latest" \
+            .
 
-      - name: Upload digest
-        uses: actions/upload-artifact@v4
-        with:
-          name: digests-${{ strategy.job-index }}
-          path: /tmp/digests/*
-          if-no-files-found: error
-          retention-days: 1
+          # Release smoke check: boot isolated container, verify /healthz, /api/instance/profile, and /mcp tool catalog
+          smoke_dir=$(mktemp -d)
+          cid=""
+          cleanup_smoke() {
+            [[ -n "$cid" ]] && docker rm -f "$cid" >/dev/null 2>&1 || true
+            rm -rf "$smoke_dir"
+          }
+          trap cleanup_smoke EXIT
 
-  merge-images:
-    name: Publish Release Image Tags
-    needs: [prepare, build-push]
-    if: github.event_name != 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
+          cid=$(docker run -d --rm \
+            -p 127.0.0.1::5230 \
+            -v "${smoke_dir}:/var/opt/memos" \
+            "${IMAGE}:${VERSION}")
+          smoke_port=$(docker port "$cid" 5230/tcp | head -n 1 | awk -F: '{print $NF}')
+          smoke_base="http://127.0.0.1:${smoke_port}"
 
-      - name: Download digests
-        uses: actions/download-artifact@v4
-        with:
-          pattern: digests-*
-          merge-multiple: true
-          path: /tmp/digests
+          ready=0
+          for _ in $(seq 1 40); do
+            if curl -fsS --noproxy '*' "${smoke_base}/healthz" 2>/dev/null | grep -q "Service ready."; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            docker logs "$cid" || true
+            echo "ERROR: Memos failed /healthz smoke check" >&2
+            exit 1
+          fi
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+          profile=$(curl -fsS --noproxy '*' "${smoke_base}/api/instance/profile")
+          echo "Instance profile: $profile"
+          echo "$profile" | grep -q "\"version\":\"${VERSION}\""
 
-      - name: Login to Docker Hub
+          mcp_tools=$(curl -fsS --noproxy '*' \
+            -H "Content-Type: application/json" \
+            -H "Accept: application/json, text/event-stream" \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
+            "${smoke_base}/mcp")
+          echo "$mcp_tools" | grep -q '"memo_list_memos"'
+          echo "$mcp_tools" | grep -q '"user_get_user_stats"'
+          echo "Release smoke checks passed (/healthz, /api/instance/profile, /mcp)."
+
+          cleanup_smoke
+          trap - EXIT
+
+      - name: Login to GHCR
         uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_TOKEN }}
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3
+        env:
+          HTTP_PROXY: ${{ env.NAS_PROXY }}
+          HTTPS_PROXY: ${{ env.NAS_PROXY }}
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ github.token }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Create manifest list and push
-        working-directory: /tmp/digests
+      - name: Push image to GHCR
+        id: push
+        env:
+          HTTP_PROXY: ${{ env.NAS_PROXY }}
+          HTTPS_PROXY: ${{ env.NAS_PROXY }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          IMAGE: ghcr.io/deepshape-ai/memos
         run: |
-          tags="$(bash "$GITHUB_WORKSPACE/scripts/release_version.sh" image-tags "${{ needs.prepare.outputs.tag }}")"
-          args=()
-          while IFS= read -r tag; do
-            args+=(-t "neosmemo/memos:${tag}" -t "ghcr.io/usememos/memos:${tag}")
-          done <<< "$tags"
-          digests=()
-          for digest in *; do
-            digests+=("neosmemo/memos@sha256:${digest}")
-          done
-          docker buildx imagetools create "${args[@]}" "${digests[@]}"
+          set -euo pipefail
+          docker push "${IMAGE}:${VERSION}"
+          docker push "${IMAGE}:latest"
+          digest=$(docker image inspect "${IMAGE}:${VERSION}" --format '{{index .RepoDigests 0}}')
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          echo "Published ${digest}"
 
-      - name: Inspect images
+      - name: Deploy to ops host when DEPLOY_SSH_KEY and DEPLOY_HOST are configured
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.deploy != false }}
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/home/op/memos' }}
+          LOCAL_REGISTRY: ${{ vars.LOCAL_REGISTRY || 'registry.deepshape.cn' }}
+          MEMOS_PUBLIC_URL: ${{ vars.MEMOS_PUBLIC_URL || '' }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          docker buildx imagetools inspect neosmemo/memos:${{ needs.prepare.outputs.version }}
-          if [ "${{ needs.prepare.outputs.is_prerelease }}" = "true" ]; then
+          set -euo pipefail
+          if [[ -z "${DEPLOY_SSH_KEY}" || -z "${DEPLOY_HOST}" ]]; then
+            echo "DEPLOY_SSH_KEY or DEPLOY_HOST secret is not configured; skipping remote SSH deploy."
             exit 0
           fi
 
-          docker buildx imagetools inspect neosmemo/memos:stable
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/memos_deploy
+          chmod 600 ~/.ssh/memos_deploy
+          trap 'rm -f ~/.ssh/memos_deploy' EXIT
+
+          SSH_OPTS=(-F /dev/null -i ~/.ssh/memos_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=~/.ssh/known_hosts)
+          local_image="${LOCAL_REGISTRY}/memos:${VERSION}"
+          docker tag "ghcr.io/deepshape-ai/memos:${VERSION}" "$local_image"
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+
+          ssh "${SSH_OPTS[@]}" "$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR/data' '$DEPLOY_DIR/backups'"
+          docker image save "$local_image" | gzip -1 | ssh "${SSH_OPTS[@]}" "$DEPLOY_HOST" 'gunzip | docker image load'
+          ssh "${SSH_OPTS[@]}" "$DEPLOY_HOST" docker image push "$local_image" || true
+          scp "${SSH_OPTS[@]}" deploy/compose.yaml "$DEPLOY_HOST:$DEPLOY_DIR/.compose.yaml.next"
+
+          ssh "${SSH_OPTS[@]}" "$DEPLOY_HOST" bash -s -- "$DEPLOY_DIR" "$local_image" "$LOCAL_REGISTRY" "$MEMOS_PUBLIC_URL" <<'REMOTE'
+          set -euo pipefail
+          deploy_dir=$1
+          image=$2
+          registry=$3
+          public_url=$4
+          cd "$deploy_dir"
+          mv .compose.yaml.next compose.yaml
+          touch .env
+          chmod 600 .env
+
+          # Atomic pre-deploy SQLite backup (keeps latest 10 backups)
+          if [[ -f "$deploy_dir/data/memos_prod.db" ]]; then
+            ts=$(date -u +%Y%m%d-%H%M%SZ)
+            python3 - "$deploy_dir/data/memos_prod.db" "$deploy_dir/backups/memos_prod-${ts}.db" <<'PY'
+          import sqlite3, sys
+          src = sqlite3.connect(sys.argv[1])
+          dst = sqlite3.connect(sys.argv[2])
+          src.backup(dst)
+          dst.close()
+          src.close()
+          PY
+            chmod 600 "$deploy_dir/backups/memos_prod-${ts}.db"
+            ls -t "$deploy_dir/backups"/memos_prod-*.db 2>/dev/null | tail -n +11 | xargs -r rm -f
+          fi
+
+          next_env=$(mktemp "$deploy_dir/.env.next.XXXXXX")
+          chmod 600 "$next_env"
+          sed '/^MEMOS_IMAGE=/d' .env > "$next_env"
+          printf 'MEMOS_IMAGE=%s\n' "$image" >> "$next_env"
+          mv "$next_env" .env
+
+          docker compose up -d --wait --wait-timeout 90
+          docker exec memos wget -qO- http://127.0.0.1:5230/healthz
+          echo ""
+          if [[ -n "$public_url" ]]; then
+            curl --fail --silent --show-error --max-time 15 "${public_url%/}/healthz"
+            echo ""
+            curl --fail --silent --show-error --max-time 15 "${public_url%/}/api/instance/profile"
+            echo ""
+          fi
+
+          # Prune old local memos images
+          while IFS= read -r old_image; do
+            if [[ -n "$old_image" && "$old_image" != "$image" ]]; then
+              docker image rm "$old_image" >/dev/null 2>&1 || true
+            fi
+          done < <(
+            docker image ls --filter "reference=$registry/memos:*" \
+              --format '{{.Repository}}:{{.Tag}}'
+          )
+          REMOTE
+
+          docker image rm "$local_image" >/dev/null 2>&1 || true
+
+      - name: Write release summary
+        run: |
+          {
+            echo "## Memos Release \`${{ steps.ver.outputs.version }}\`"
+            echo "- Image: \`ghcr.io/deepshape-ai/memos:${{ steps.ver.outputs.version }}\`"
+            echo "- Digest: \`${{ steps.push.outputs.digest }}\`"
+            echo "- Commit: \`${{ github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

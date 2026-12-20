@@ -1,0 +1,41 @@
+name: memos
+
+services:
+  memos:
+    image: ${MEMOS_IMAGE:?set MEMOS_IMAGE in .env}
+    container_name: memos
+    platform: linux/amd64
+    restart: unless-stopped
+    stop_grace_period: 30s
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: ${MEMOS_TZ:-Asia/Shanghai}
+      MEMOS_PORT: "5230"
+      MEMOS_INSTANCE_URL: ${MEMOS_INSTANCE_URL:-}
+    volumes:
+      - ${MEMOS_DATA_DIR:-./data}:/var/opt/memos
+    expose:
+      - "5230"
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "wget", "-T", "3", "-qO", "/dev/null", "http://127.0.0.1:5230/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - app_default
+
+networks:
+  app_default:
+    name: ${MEMOS_DOCKER_NETWORK:-app_default}
+    external: true

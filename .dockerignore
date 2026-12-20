@@ -9,7 +9,9 @@ coverage.out
 /.worktrees/
 
 # Not used by the image build
-/web/
+/web/node_modules/
+/web/dist/
+/web/.vite/
 /docs/
 /.github/
 *.md
